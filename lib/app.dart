@@ -56,7 +56,7 @@ final ThemeData _darkTheme = ThemeData(
   appBarTheme: const AppBarTheme(centerTitle: true),
   elevatedButtonTheme: ElevatedButtonThemeData(
     style: ElevatedButton.styleFrom(
-      minimumSize: const Size.fromHeight(56),
+      minimumSize: const Size(64, 56),
       textStyle: const TextStyle(fontSize: 18),
     ),
   ),

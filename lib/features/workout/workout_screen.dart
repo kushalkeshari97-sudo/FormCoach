@@ -60,6 +60,13 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     setState(() => _paused = !_paused);
   }
 
+  Future<void> _switchCamera() async {
+    setState(() {});
+    await _camera.switchCamera();
+    if (!mounted) return;
+    setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool ready = _camera.isReady;
@@ -70,35 +77,43 @@ class _WorkoutScreenState extends State<WorkoutScreen>
           fit: StackFit.expand,
           children: <Widget>[
             if (ready)
-              CameraPreview(_camera.controller!)
+              ColoredBox(
+                color: Colors.black,
+                child: Center(child: CameraPreview(_camera.controller!)),
+              )
             else
               Center(child: _statusView()),
-            Positioned(
-              top: 12,
-              left: 12,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: Colors.black54,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  children: <Widget>[
-                    IconButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(Icons.arrow_back, color: Colors.white),
-                      tooltip: 'Back',
-                    ),
-                    const Padding(
-                      padding: EdgeInsets.only(right: 16),
-                      child: Text(
-                        'Camera check',
-                        style: TextStyle(color: Colors.white, fontSize: 18),
+              Positioned(
+                top: 12,
+                left: 12,
+                right: 12,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      IconButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const Icon(Icons.arrow_back, color: Colors.white),
+                        tooltip: 'Back',
                       ),
-                    ),
-                  ],
+                      const Expanded(
+                        child: Text(
+                          'Camera check',
+                          style: TextStyle(color: Colors.white, fontSize: 18),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => unawaited(_switchCamera()),
+                        icon: const Icon(Icons.cameraswitch, color: Colors.white),
+                        tooltip: 'Switch camera',
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
             if (ready)
               Positioned(
                 bottom: 24,

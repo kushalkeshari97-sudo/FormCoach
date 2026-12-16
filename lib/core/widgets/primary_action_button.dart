@@ -15,10 +15,13 @@ class PrimaryActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ElevatedButton.icon(
-      onPressed: onPressed,
-      icon: Icon(icon ?? Icons.arrow_forward),
-      label: Text(label),
+    return SizedBox(
+      width: double.infinity,
+      child: ElevatedButton.icon(
+        onPressed: onPressed,
+        icon: Icon(icon ?? Icons.arrow_forward),
+        label: Text(label),
+      ),
     );
   }
 }

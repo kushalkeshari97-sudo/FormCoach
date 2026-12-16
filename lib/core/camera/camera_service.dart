@@ -20,6 +20,8 @@ enum CameraState {
 class CameraService {
   CameraController? _controller;
   bool _streamWantedByCaller = false;
+  bool _switching = false;
+  CameraLensDirection _direction = CameraLensDirection.back;
   final StreamController<CameraImage> _frames =
       StreamController<CameraImage>.broadcast();
 
@@ -30,15 +32,21 @@ class CameraService {
 
   CameraController? get controller => _controller;
 
+  CameraLensDirection get direction => _direction;
+
   bool get isReady =>
       state == CameraState.ready && _controller?.value.isInitialized == true;
 
-  /// Initializes the back camera when available (full-body view for the rules).
+  /// Initializes the selected camera (back by default for full-body form view).
   ///
   /// camera 0.12.2 requests the Android runtime permission itself and reports
   /// denial as a CameraException with code 'CameraAccessDenied'.
   Future<void> initialize() async {
-    if (isReady || state == CameraState.initializing) return;
+    if (_switching || isReady || state == CameraState.initializing) return;
+    await _openSelectedCamera();
+  }
+
+  Future<void> _openSelectedCamera() async {
     state = CameraState.initializing;
     errorMessage = null;
 
@@ -52,7 +60,7 @@ class CameraService {
       }
 
       final CameraDescription target = cameras.firstWhere(
-        (CameraDescription c) => c.lensDirection == CameraLensDirection.back,
+        (CameraDescription c) => c.lensDirection == _direction,
         orElse: () => cameras.first,
       );
 
@@ -85,6 +93,28 @@ class CameraService {
     }
   }
 
+  Future<void> switchCamera() async {
+    if (_switching || state == CameraState.initializing) return;
+    _switching = true;
+    final bool wantedStream = _streamWantedByCaller;
+    _direction = _direction == CameraLensDirection.back
+        ? CameraLensDirection.front
+        : CameraLensDirection.back;
+    final CameraController? previous = _controller;
+    _controller = null;
+    try {
+      await _stopStreamNow(previous);
+      await _safeDispose(previous);
+      await _openSelectedCamera();
+      if (wantedStream && isReady) {
+        _streamWantedByCaller = true;
+        await startFrameStream();
+      }
+    } finally {
+      _switching = false;
+    }
+  }
+
   /// Starts delivering raw frames to listeners in memory.
   Future<void> startFrameStream() async {
     await initialize();
@@ -93,12 +123,20 @@ class CameraService {
       return;
     }
     _streamWantedByCaller = true;
-    await controller.startImageStream((CameraImage image) {
-      // A frame with no listener is simply dropped; nothing is buffered or saved.
-      if (!_frames.isClosed && _frames.hasListener) {
-        _frames.add(image);
-      }
-    });
+    try {
+      await controller.startImageStream((CameraImage image) {
+        // A frame with no listener is simply dropped; nothing is buffered or saved.
+        if (!_frames.isClosed && _frames.hasListener) {
+          _frames.add(image);
+        }
+      });
+    } on CameraException catch (e) {
+      state = CameraState.failed;
+      errorMessage = _messageFor(e.code, e.description);
+    } catch (e) {
+      state = CameraState.failed;
+      errorMessage = 'Could not start the camera stream: $e';
+    }
   }
 
   /// Stops delivering frames, e.g. when the set ends.
@@ -107,20 +145,20 @@ class CameraService {
     await _stopStreamNow();
   }
 
-  /// App went to the background: release the camera and stop frame delivery.
+  /// App went to the background: stop frame delivery (preview stays managed by OS).
   Future<void> pause() async {
     final CameraController? controller = _controller;
     if (controller == null || !controller.value.isInitialized) return;
     await _stopStreamNow();
-    await controller.pausePreview();
   }
 
-  /// App came back: restore preview and any frame stream that was active.
+  /// App came back: restart frame delivery if it was active before pause.
   Future<void> resume() async {
     final CameraController? controller = _controller;
     if (controller == null || !controller.value.isInitialized) return;
-    await controller.resumePreview();
-    if (_streamWantedByCaller) await startFrameStream();
+    if (_streamWantedByCaller && !controller.value.isStreamingImages) {
+      await startFrameStream();
+    }
   }
 
   Future<void> dispose() async {
