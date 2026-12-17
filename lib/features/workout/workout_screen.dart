@@ -1,11 +1,15 @@
-import 'dart:async';
+﻿import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:camera/camera.dart';
+import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/camera/camera_service.dart';
+import '../../core/pose/pose_service.dart';
+import 'skeleton_painter.dart';
 
-/// Phase 1 live camera check. Later phases add pose, counting and voice here.
+/// Phase 2: live camera + on-device pose detection + skeleton overlay.
 class WorkoutScreen extends StatefulWidget {
   const WorkoutScreen({super.key});
 
@@ -16,18 +20,20 @@ class WorkoutScreen extends StatefulWidget {
 class _WorkoutScreenState extends State<WorkoutScreen>
     with WidgetsBindingObserver {
   final CameraService _camera = CameraService();
-  late final StreamSubscription<CameraImage> _frameSubscription;
+  final PoseService _poseService = PoseService();
+  StreamSubscription<CameraImage>? _frameSubscription;
   Timer? _refreshTimer;
   int _frameCount = 0;
   bool _paused = false;
+  Pose? _pose;
+  Size _imageSize = Size.zero;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _frameSubscription = _camera.frames.listen((_) => _frameCount++);
-    // Rebuild at 1 Hz, never once per camera frame.
-    _refreshTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+    // Rebuild at ~10 Hz max for overlay updates; never once per camera frame.
+    _refreshTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
       if (mounted && _frameCount > 0) setState(() {});
     });
     unawaited(_startCamera());
@@ -37,7 +43,28 @@ class _WorkoutScreenState extends State<WorkoutScreen>
     await _camera.initialize();
     if (!mounted) return;
     setState(() {});
-    if (_camera.isReady) await _camera.startFrameStream();
+    if (_camera.isReady) await _startPoseStream();
+  }
+
+  Future<void> _startPoseStream() async {
+    await _frameSubscription?.cancel();
+    _frameSubscription = _camera.frames.listen((CameraImage image) {
+      _frameCount++;
+      _imageSize = ui.Size(image.width.toDouble(), image.height.toDouble());
+      unawaited(_handleFrame(image));
+    });
+    await _camera.startFrameStream();
+  }
+
+  Future<void> _handleFrame(CameraImage image) async {
+    if (_paused) return;
+    final Pose? pose = await _poseService.processFrame(
+      image,
+      _camera.sensorOrientation,
+    );
+    if (pose != null && mounted && !_paused) {
+      _pose = pose;
+    }
   }
 
   @override
@@ -52,17 +79,31 @@ class _WorkoutScreenState extends State<WorkoutScreen>
 
   Future<void> _togglePreview() async {
     if (_paused) {
-      await _camera.resume();
+      _paused = false;
+      await _camera.startFrameStream();
+      await _startPoseStream();
     } else {
-      await _camera.pause();
+      _paused = true;
+      await _frameSubscription?.cancel();
+      _frameSubscription = null;
+      await _camera.stopFrameStream();
     }
     if (!mounted) return;
-    setState(() => _paused = !_paused);
+    setState(() {});
   }
 
   Future<void> _switchCamera() async {
+    await _frameSubscription?.cancel();
+    _frameSubscription = null;
+    _pose = null;
+    final bool wasPaused = _paused;
     setState(() {});
     await _camera.switchCamera();
+    if (_camera.isReady && !wasPaused) {
+      await _startPoseStream();
+    } else if (wasPaused) {
+      await _camera.stopFrameStream();
+    }
     if (!mounted) return;
     setState(() {});
   }
@@ -79,41 +120,41 @@ class _WorkoutScreenState extends State<WorkoutScreen>
             if (ready)
               ColoredBox(
                 color: Colors.black,
-                child: Center(child: CameraPreview(_camera.controller!)),
+                child: Center(child: _cameraPreviewWithOverlay()),
               )
             else
               Center(child: _statusView()),
-              Positioned(
-                top: 12,
-                left: 12,
-                right: 12,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: Colors.black54,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      IconButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(Icons.arrow_back, color: Colors.white),
-                        tooltip: 'Back',
+            Positioned(
+              top: 12,
+              left: 12,
+              right: 12,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.black54,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    IconButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.arrow_back, color: Colors.white),
+                      tooltip: 'Back',
+                    ),
+                    const Expanded(
+                      child: Text(
+                        'Pose check',
+                        style: TextStyle(color: Colors.white, fontSize: 18),
                       ),
-                      const Expanded(
-                        child: Text(
-                          'Camera check',
-                          style: TextStyle(color: Colors.white, fontSize: 18),
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: () => unawaited(_switchCamera()),
-                        icon: const Icon(Icons.cameraswitch, color: Colors.white),
-                        tooltip: 'Switch camera',
-                      ),
-                    ],
-                  ),
+                    ),
+                    IconButton(
+                      onPressed: () => unawaited(_switchCamera()),
+                      icon: const Icon(Icons.cameraswitch, color: Colors.white),
+                      tooltip: 'Switch camera',
+                    ),
+                  ],
                 ),
               ),
+            ),
             if (ready)
               Positioned(
                 bottom: 24,
@@ -129,7 +170,7 @@ class _WorkoutScreenState extends State<WorkoutScreen>
                     const SizedBox(width: 16),
                     Expanded(
                       child: Text(
-                        'Frames received: $_frameCount\nPose tracking: Phase 2',
+                        'Frames: $_frameCount\nPose: ${_pose == null ? 'searching…' : 'detected'}',
                         style: const TextStyle(color: Colors.white),
                       ),
                     ),
@@ -138,6 +179,27 @@ class _WorkoutScreenState extends State<WorkoutScreen>
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _cameraPreviewWithOverlay() {
+    final CameraController controller = _camera.controller!;
+    return AspectRatio(
+      aspectRatio: controller.value.aspectRatio,
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          CameraPreview(controller),
+          CustomPaint(
+            painter: SkeletonPainter(
+              pose: _pose,
+              imageSize: _imageSize,
+              sensorOrientation: _camera.sensorOrientation,
+              lensDirection: _camera.direction,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -180,7 +242,8 @@ class _WorkoutScreenState extends State<WorkoutScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _refreshTimer?.cancel();
-    _frameSubscription.cancel();
+    unawaited(_frameSubscription?.cancel());
+    unawaited(_poseService.dispose());
     unawaited(_camera.dispose());
     super.dispose();
   }

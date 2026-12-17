@@ -19,6 +19,7 @@ enum CameraState {
 /// and never keep a reference to it (nothing is written to disk).
 class CameraService {
   CameraController? _controller;
+  CameraDescription? _description;
   bool _streamWantedByCaller = false;
   bool _switching = false;
   CameraLensDirection _direction = CameraLensDirection.back;
@@ -32,7 +33,11 @@ class CameraService {
 
   CameraController? get controller => _controller;
 
+  CameraDescription? get description => _description;
+
   CameraLensDirection get direction => _direction;
+
+  int get sensorOrientation => _description?.sensorOrientation ?? 0;
 
   bool get isReady =>
       state == CameraState.ready && _controller?.value.isInitialized == true;
@@ -78,6 +83,7 @@ class CameraService {
         await pending.dispose();
         return;
       }
+      _description = target;
       _controller = pending;
       state = CameraState.ready;
     } on CameraException catch (e) {
