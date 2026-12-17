@@ -185,21 +185,37 @@ class _WorkoutScreenState extends State<WorkoutScreen>
 
   Widget _cameraPreviewWithOverlay() {
     final CameraController controller = _camera.controller!;
-    return AspectRatio(
-      aspectRatio: controller.value.aspectRatio,
-      child: Stack(
-        fit: StackFit.expand,
-        children: <Widget>[
-          CameraPreview(controller),
-          CustomPaint(
-            painter: SkeletonPainter(
-              pose: _pose,
-              imageSize: _imageSize,
-              sensorOrientation: _camera.sensorOrientation,
-              lensDirection: _camera.direction,
+    final Size previewSize =
+        controller.value.previewSize ?? const Size(480, 720);
+    // previewSize is landscape; swap to portrait/upright dimensions.
+    final double previewW = previewSize.height;
+    final double previewH = previewSize.width;
+
+    return ClipRect(
+      child: SizedBox.expand(
+        child: FittedBox(
+          fit: BoxFit.cover,
+          child: SizedBox(
+            width: previewW,
+            height: previewH,
+            child: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                CameraPreview(controller),
+                CustomPaint(
+                  painter: SkeletonPainter(
+                    pose: _pose,
+                    imageSize: _imageSize == Size.zero
+                        ? Size(previewSize.width, previewSize.height)
+                        : _imageSize,
+                    sensorOrientation: _camera.sensorOrientation,
+                    lensDirection: _camera.direction,
+                  ),
+                ),
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }
